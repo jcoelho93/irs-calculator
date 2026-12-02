@@ -180,7 +180,6 @@ describe("other income", () => {
     expect(r.irs.grossCategoryA).toBe(40000);
     expect(r.socialSecurity).toBe(a.socialSecurity);
     expect(r.irs.finalIrs).toBeGreaterThan(a.irs.finalIrs);
-    expect(r.otherNet).toBeCloseTo(10000 - (r.irs.finalIrs - a.irs.finalIrs), 2);
   });
   it("non-taxable income adds to the net only", () => {
     const a = inc(base);
@@ -188,7 +187,7 @@ describe("other income", () => {
     expect(r.irs.finalIrs).toBe(a.irs.finalIrs);
     expect(r.netAnnual).toBeCloseTo(a.netAnnual + 5000, 2);
     expect(r.grossTotal).toBe(35000);
-    expect(r.otherNet).toBe(5000);
+    expect(r.byCategory.find((c) => c.category === "otherExempt")).toEqual({ category: "otherExempt", gross: 5000, socialSecurity: 0, irs: 0, net: 5000 });
   });
   it("the monthly net follows the annual net; the regular figure leaves other income out", () => {
     const r = inc({ ...base, otherTaxable: 10000, otherExempt: 5000 });
@@ -199,6 +198,35 @@ describe("other income", () => {
     const r = inc({ otherTaxable: 20000 });
     expect(r.irs.specificDeduction).toBe(4587.09);
     expect(r.regularNetPerMonth).toBe(0);
+  });
+});
+
+describe("net per category", () => {
+  const all = { employment: 40000, employmentPeriod: "annual" as const, selfEmployed: 10000, otherTaxable: 20000, otherExempt: 5000, taxDeductions: 800, irsJovemYear: 8 };
+  it("lists only categories with income, in a fixed order", () => {
+    expect(inc(all).byCategory.map((c) => c.category)).toEqual(["employment", "selfEmployed", "otherTaxable", "otherExempt"]);
+    expect(inc({ employment: 1000 }).byCategory.map((c) => c.category)).toEqual(["employment"]);
+  });
+  it("adds up to the totals", () => {
+    const r = inc(all);
+    const sum = (k: "gross" | "socialSecurity" | "irs" | "net") => r.byCategory.reduce((a, c) => a + c[k], 0);
+    expect(sum("gross")).toBeCloseTo(r.grossTotal, 2);
+    expect(sum("socialSecurity")).toBeCloseTo(r.socialSecurity, 2);
+    expect(sum("irs")).toBeCloseTo(r.irs.finalIrs, 2);
+    expect(sum("net")).toBeCloseTo(r.netAnnual, 2);
+  });
+  it("keeps social security on its own category and none on other income", () => {
+    const r = inc(all);
+    const by = Object.fromEntries(r.byCategory.map((c) => [c.category, c]));
+    expect(by.employment.socialSecurity).toBe(r.ssEmployment);
+    expect(by.selfEmployed.socialSecurity).toBe(r.ssSelfEmployed);
+    expect(by.otherTaxable.socialSecurity).toBe(0);
+    expect(by.otherExempt.irs).toBe(0);
+  });
+  it("shares IRS by each category's part of the taxable income", () => {
+    const r = inc({ employment: 30000, employmentPeriod: "annual", otherTaxable: 30000, employeeSsRate: 0 });
+    const by = Object.fromEntries(r.byCategory.map((c) => [c.category, c]));
+    expect(by.employment.irs).toBeCloseTo(by.otherTaxable.irs, 1); // same gross, same share
   });
 });
 
