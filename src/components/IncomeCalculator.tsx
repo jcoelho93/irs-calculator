@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_INPUT, calculateIncome } from "../domain/income";
-import type { IncomeInput, PayPeriod } from "../domain/income";
+import type { CategoryNet, IncomeCategory, IncomeInput, PayPeriod } from "../domain/income";
 import { getTaxRules, supportedTaxYears } from "../domain/rules";
 import type { Bracket } from "../domain/rules/types";
 import { InvalidFileError, parseSavedFile, sanitizeInput, serializeInput } from "../domain/file";
@@ -239,17 +239,8 @@ export default function IncomeCalculator() {
                   <Stat label="Líquido por ano" value={fmtEur(r.netAnnual)} />
                   <Stat label={`Líquido por mês (× ${r.monthsPerYear})`} value={fmtEur(r.netPerMonth)} note={hasOther ? `${fmtEur(r.regularNetPerMonth)} sem outros rendimentos` : undefined} />
                 </div>
-                <dl aria-label="Estimativa anual" className="num text-sm">
-                  {r.grossEmployment > 0 && <Line label="Bruto, categoria A" value={fmtEur(r.grossEmployment)} />}
-                  {r.grossSelfEmployed > 0 && <Line label="Bruto, categoria B" value={fmtEur(r.grossSelfEmployed)} />}
-                  {r.grossOtherTaxable > 0 && <Line label="Outros rendimentos tributáveis" value={fmtEur(r.grossOtherTaxable)} />}
-                  {r.grossOtherExempt > 0 && <Line label="Rendimentos não tributáveis" value={fmtEur(r.grossOtherExempt)} />}
-                  <Line label="Rendimento bruto" value={fmtEur(r.grossTotal)} strong />
-                  <Line label="Segurança Social" value={`− ${fmtEur(r.socialSecurity)}`} />
-                  <Line label="IRS" value={`− ${fmtEur(r.irs.finalIrs)}`} />
-                  <Line label="Rendimento líquido" value={fmtEur(r.netAnnual)} strong />
-                  {hasOther && <Line label="dos quais outros rendimentos, após IRS" value={fmtEur(r.otherNet)} />}
-                  <div className="my-2 border-t border-stone-200" />
+                <CategoryTable rows={r.byCategory} total={{ gross: r.grossTotal, socialSecurity: r.socialSecurity, irs: r.irs.finalIrs, net: r.netAnnual }} />
+                <dl aria-label="Taxas" className="num mt-3 border-t border-stone-200 pt-2 text-sm">
                   <Line label="Taxa efetiva de IRS, sobre o bruto" value={fmtPct(r.effectiveIrsRate)} />
                   <Line label="Taxa efetiva de tributação, como na nota de liquidação" value={fmtPct(r.assessmentRate)} />
                   <Line label="Taxa efetiva total (IRS + SS)" value={fmtPct(r.effectiveTotalRate)} />
@@ -295,6 +286,7 @@ export default function IncomeCalculator() {
         <summary className="cursor-pointer font-medium">Pressupostos, o que não está modelado e fontes</summary>
         <ul className="mt-3 list-disc pl-4 text-stone-700">
           <li>Sujeito passivo único, tributação separada, residente no Continente.</li>
+          <li>No líquido por categoria, a Segurança Social é a de cada categoria e o IRS é repartido na proporção do que cada categoria acrescenta ao rendimento coletável. Os outros rendimentos tributáveis são tributados como categoria A, mas aparecem em linha própria.</li>
           <li>A taxa efetiva sobre o bruto divide o IRS por todo o rendimento indicado. A da nota de liquidação divide-o pelo rendimento coletável mais o rendimento isento pelo IRS Jovem, ou seja, depois da dedução específica e do coeficiente da categoria B, por isso é mais alta.</li>
           <li>O IRS é o imposto final estimado na declaração anual. A retenção na fonte mensal pode ser diferente.</li>
           <li>As deduções à coleta são aplicadas como um total, sem os limites globais do art. 78.º para rendimentos mais altos.</li>
@@ -356,6 +348,53 @@ function BracketsEditor({ value, onChange }: { value: Bracket[]; onChange: (b: B
       >
         Adicionar escalão
       </button>
+    </div>
+  );
+}
+
+/** Full label, and a short one for narrow screens. */
+const CATEGORY_LABEL: Record<IncomeCategory, [string, string]> = {
+  employment: ["Categoria A", "Cat. A"],
+  selfEmployed: ["Categoria B", "Cat. B"],
+  otherTaxable: ["Outros tributáveis", "Outros trib."],
+  otherExempt: ["Não tributáveis", "Não trib."],
+};
+
+type Amounts = Pick<CategoryNet, "gross" | "socialSecurity" | "irs" | "net">;
+
+/** Gross, social security, IRS and net for each income category, with the totals. */
+function CategoryTable({ rows, total }: { rows: CategoryNet[]; total: Amounts }) {
+  const cells = (a: Amounts) => [fmtEur(a.gross), a.socialSecurity ? `− ${fmtEur(a.socialSecurity)}` : "–", a.irs ? `− ${fmtEur(a.irs)}` : "–", fmtEur(a.net)];
+  const cell = "py-1 pl-1.5 text-right whitespace-nowrap sm:pl-3";
+  return (
+    <div className="-mx-1 overflow-x-auto">
+      <table aria-label="Líquido por categoria" className="num w-full text-xs sm:text-sm">
+        <thead>
+          <tr className="text-stone-500">
+            <th className="py-1 pr-1 text-left font-normal">Origem</th>
+            {["Bruto", "SS", "IRS", "Líquido"].map((h) => <th key={h} className={`${cell} font-normal`}>{h}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.category} className="border-t border-stone-100">
+              <th scope="row" className="py-1 pr-1 text-left font-normal whitespace-nowrap text-stone-600">
+                <span className="hidden sm:inline">{CATEGORY_LABEL[r.category][0]}</span>
+                <span className="sm:hidden" title={CATEGORY_LABEL[r.category][0]}>{CATEGORY_LABEL[r.category][1]}</span>
+              </th>
+              {cells(r).map((c, j) => <td key={j} className={`${cell} ${j === 3 ? "font-semibold" : ""}`}>{c}</td>)}
+            </tr>
+          ))}
+        </tbody>
+        {rows.length > 1 && (
+          <tfoot>
+            <tr className="border-t border-stone-300 font-semibold">
+              <th scope="row" className="py-1 pr-1 text-left">Total</th>
+              {cells(total).map((c, j) => <td key={j} className={cell}>{c}</td>)}
+            </tr>
+          </tfoot>
+        )}
+      </table>
     </div>
   );
 }

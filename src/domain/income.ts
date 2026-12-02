@@ -1,4 +1,5 @@
-import { D, ZERO, max, num, ratio } from "./money";
+import type Decimal from "decimal.js";
+import { D, ZERO, cents, max, num, ratio } from "./money";
 import { getTaxRules } from "./rules";
 import type { Bracket, TaxYearRules } from "./rules/types";
 import { calculateIrs } from "./tax/irs";
@@ -66,6 +67,17 @@ export const DEFAULT_INPUT: IncomeInput = {
   withholding: 0,
 };
 
+export type IncomeCategory = "employment" | "selfEmployed" | "otherTaxable" | "otherExempt";
+
+/** One income category with its share of social security and IRS. */
+export interface CategoryNet {
+  category: IncomeCategory;
+  gross: number;
+  socialSecurity: number;
+  irs: number;
+  net: number;
+}
+
 export interface IncomeResult {
   rules: TaxYearRules;
   grossEmployment: number;
@@ -83,8 +95,11 @@ export interface IncomeResult {
   netPerMonth: number;
   /** The same, from employment and self-employment only (without the other income). */
   regularNetPerMonth: number;
-  /** What the other income adds to the net: its gross less the extra IRS it causes. */
-  otherNet: number;
+  /**
+   * Net per income category (only those with income). Social security is each category's own; the
+   * IRS is shared out in proportion to what each category adds to the rendimento coletável.
+   */
+  byCategory: CategoryNet[];
   monthsPerYear: number;
   /** IRS over gross income (everything entered). */
   effectiveIrsRate: number;
@@ -156,11 +171,62 @@ export function calculateIncome(i: IncomeInput, base?: TaxYearRules): IncomeResu
     netAnnual: num(net),
     netPerMonth: num(net.div(perMonth)),
     regularNetPerMonth: num(regularNet.div(perMonth)),
-    otherNet: num(net.minus(regularNet)),
+    byCategory: splitByCategory(
+      [
+        ["employment", grossA, num(ssA)],
+        ["selfEmployed", grossB, num(ssB)],
+        ["otherTaxable", otherTaxable, 0],
+        ["otherExempt", otherExempt, 0],
+      ],
+      irs,
+      grossA,
+      otherTaxable,
+    ),
     monthsPerYear: perMonth,
     effectiveIrsRate: ratio(irs.finalIrs, gross),
     assessmentRate: ratio(irs.finalIrs, D(irs.taxableIncome).plus(irs.irsJovemExempt)),
     effectiveTotalRate: ratio(gross.minus(net), gross),
     withholdingBalance: num(D(irs.finalIrs).minus(Math.max(0, i.withholding))),
   };
+}
+
+/**
+ * Shares the final IRS between categories in proportion to their part of the rendimento coletável.
+ * Category A's part (after art. 56-A, IRS Jovem and the specific deduction) is split between salary
+ * and other taxable income by their gross, since the tax treats both as Category A.
+ */
+function splitByCategory(
+  rows: [IncomeCategory, Decimal, number][],
+  irs: IrsBreakdown,
+  grossSalary: Decimal,
+  grossOther: Decimal,
+): CategoryNet[] {
+  const poolA = max(
+    D(irs.grossCategoryA).minus(irs.disabilityExclusionA).minus(irs.irsJovemExemptA).minus(irs.specificDeduction),
+    ZERO,
+  );
+  const grossAll = grossSalary.plus(grossOther);
+  const shareA = (g: Decimal) => (grossAll.isZero() ? ZERO : poolA.mul(g).div(grossAll));
+  const weight: Record<IncomeCategory, Decimal> = {
+    employment: shareA(grossSalary),
+    otherTaxable: shareA(grossOther),
+    selfEmployed: D(irs.taxableCategoryB),
+    otherExempt: ZERO,
+  };
+  const total = Object.values(weight).reduce((a, b) => a.plus(b), ZERO);
+  const present = rows.filter(([, gross]) => gross.gt(0));
+  const taxes = present.map(([c]) => (total.isZero() ? ZERO : cents(D(irs.finalIrs).mul(weight[c]).div(total))));
+  // Put any rounding cent on the category paying the most, so the parts add up to the total.
+  if (taxes.length > 0) {
+    const diff = D(irs.finalIrs).minus(taxes.reduce((a, b) => a.plus(b), ZERO));
+    const k = taxes.reduce((best, t, j) => (t.gt(taxes[best]) ? j : best), 0);
+    taxes[k] = taxes[k].plus(diff);
+  }
+  return present.map(([category, gross, ss], j) => ({
+    category,
+    gross: num(gross),
+    socialSecurity: ss,
+    irs: num(taxes[j]),
+    net: num(gross.minus(ss).minus(taxes[j])),
+  }));
 }

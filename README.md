@@ -2,7 +2,7 @@
 
 Single-screen estimator of Portuguese net income and IRS. Enter employment (Category A) and self-employed
 (Category B) income plus your deductions from tax, and see social security, IRS, net yearly and monthly
-income, and effective and marginal rates. Everything else (Category B coefficient, social security rates,
+income, net per income category, and effective and marginal rates. Everything else (Category B coefficient, social security rates,
 specific deduction, the IRS bracket table, solidarity surcharge, disability, withholding) sits under
 "Opções avançadas" with sensible defaults. **Estimates only, not advice.**
 
@@ -32,6 +32,8 @@ coefficients, employee and self-employed social security, deductions from tax as
 (art. 12-B exemption, exempt income counted to set the rate), benefício municipal, disability >= 60%
 (art. 56-A 85% rule capped at €2,500 per category; art. 87 credit of 4 x IAS), solidarity surcharge,
 withholding balance, other taxable income (taxed with Category A, no social security) and non-taxable income.
+Net per category: social security stays with the category that pays it; the IRS is shared out in proportion to
+each category's part of the rendimento coletável (other taxable income shares Category A's part by gross).
 
 Not modelled (shown as such in the app): IRS Jovem eligibility checks, mínimo de existência, art. 78 caps on deductions,
 joint taxation, organised accounting, other income categories, autonomous regions.
